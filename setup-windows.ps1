@@ -39,10 +39,15 @@ if (Test-Path "$APP\.git") {
     git clone https://github.com/abdelrahman607/we-bot-whatsapp.git $APP
 }
 
-# ---------- 4. Install npm deps (downloads Chromium ~400MB) ----------
-Write-Host ">> Installing npm packages (this downloads Chrome, may take a few minutes)..."
+# ---------- 4. Install npm deps ----------
+Write-Host ">> Installing npm packages..."
 Push-Location $APP
 npm install --no-audit --no-fund
+
+# npm v11+ blocks puppeteer's postinstall script — download browsers manually
+Write-Host ">> Downloading Chromium for Puppeteer (this takes a few minutes)..."
+npx puppeteer browsers install chrome
+npx puppeteer browsers install chrome-headless-shell
 
 # ---------- 5. .env ----------
 if (-not (Test-Path .env)) {
@@ -69,7 +74,7 @@ API_KEY=$api
 # ---------- 6. PM2 (auto-start on boot + auto-restart) ----------
 Write-Host ">> Setting up PM2..."
 npm install -g pm2 pm2-windows-startup
-pm2 delete wa-bot 2>$null
+cmd /c "pm2 delete wa-bot 2>nul" | Out-Null
 pm2 start server.js --name wa-bot
 pm2-startup install
 pm2 save
