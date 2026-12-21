@@ -1,60 +1,48 @@
-# Fix-Chrome.ps1 - repairs broken Puppeteer/Chrome installs on Windows VPS
+# Fix-Chrome.ps1 - installs official Google Chrome and points Puppeteer to it.
+# Bypasses the flaky puppeteer browser downloader entirely.
 # Run: powershell -ExecutionPolicy Bypass -File fix-chrome.ps1
 $ErrorActionPreference = 'Continue'
-
 Set-Location C:\wa-bot
-$cache = "$env:USERPROFILE\.cache\puppeteer"
 
-# Disk space check
 $freeGB = [math]::Round((Get-PSDrive C).Free / 1GB, 1)
 Write-Host ">> C: free space: $freeGB GB"
-if ($freeGB -lt 2) { Write-Host "   WARNING: low disk space - Chrome needs ~1.5GB" -ForegroundColor Yellow }
+if ($freeGB -lt 2) { Write-Host "   WARNING: low disk space" -ForegroundColor Yellow }
 
-function Install-PuppeteerBrowser($name, $exeName, $exeRel) {
-    $dir = "$cache\$name\win64-146.0.7680.31"
-    Write-Host ">> Cleaning $name..."
-    cmd /c "rmdir /s /q `"$dir`" 2>nul" | Out-Null
+$chrome = 'C:\Program Files\Google\Chrome\Application\chrome.exe'
 
-    Write-Host ">> Downloading $name (may take a few minutes)..."
-    npx puppeteer browsers install $name 2>&1 | Select-Object -Last 3
-
-    if (-not (Test-Path "$dir\$exeRel")) {
-        Write-Host "   >> auto-extract failed, extracting manually (.NET)..."
-        $zip = Get-ChildItem "$cache\$name\*.zip" -ErrorAction SilentlyContinue |
-               Sort-Object Length -Descending | Select-Object -First 1
-        if ($zip) {
-            Write-Host "   >> zip: $($zip.Name) ($([math]::Round($zip.Length/1MB)) MB)"
-            $tmp = "$cache\manual-$name"
-            cmd /c "rmdir /s /q `"$tmp`" 2>nul" | Out-Null
-            try {
-                Add-Type -AssemblyName System.IO.Compression.FileSystem
-                [System.IO.Compression.ZipFile]::ExtractToDirectory($zip.FullName, $tmp)
-                $inner = Get-ChildItem $tmp -Directory | Select-Object -First 1
-                if ($inner) {
-                    New-Item -ItemType Directory -Force $dir | Out-Null
-                    Copy-Item -Recurse -Force $inner.FullName "$dir\$($inner.Name)"
-                }
-                Write-Host "   >> extracted OK"
-            } catch {
-                Write-Host "   >> extraction error: $_" -ForegroundColor Red
-            }
-            Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
-        } else {
-            Write-Host "   >> no zip found to extract" -ForegroundColor Red
-        }
+if (-not (Test-Path $chrome)) {
+    Write-Host '>> Downloading Chrome Enterprise MSI (~100MB)...'
+    $msi = "$env:TEMP\chrome-enterprise.msi"
+    try {
+        Invoke-WebRequest 'https://dl.google.com/chrome/install/GoogleChromeStandaloneEnterprise64.msi' -OutFile $msi
+    } catch {
+        Write-Host "   download failed: $_" -ForegroundColor Red
+        exit 1
     }
-
-    if (Test-Path "$dir\$exeRel") {
-        Write-Host "   >> $name OK" -ForegroundColor Green
-    } else {
-        Write-Host "   >> $name FAILED" -ForegroundColor Red
-    }
+    Write-Host '>> Installing Chrome silently (1-2 min)...'
+    Start-Process msiexec -ArgumentList "/i `"$msi`" /qn /norestart" -Wait
+} else {
+    Write-Host '>> Chrome already installed'
 }
 
-Install-PuppeteerBrowser 'chrome' 'chrome.exe' 'chrome-win64\chrome.exe'
-Install-PuppeteerBrowser 'chrome-headless-shell' 'chrome-headless-shell.exe' 'chrome-headless-shell-win64\chrome-headless-shell.exe'
+if (Test-Path $chrome) {
+    Write-Host ">> Chrome OK: $chrome" -ForegroundColor Green
 
-Write-Host ''
-Write-Host '=== Result ==='
-Write-Host ("chrome.exe: " + (Test-Path "$cache\chrome\win64-146.0.7680.31\chrome-win64\chrome.exe"))
-Write-Host ("headless-shell.exe: " + (Test-Path "$cache\chrome-headless-shell\win64-146.0.7680.31\chrome-headless-shell-win64\chrome-headless-shell.exe"))
+    # Point puppeteer at system Chrome via .env
+    $envFile = 'C:\wa-bot\.env'
+    $content = Get-Content $envFile -Raw -ErrorAction SilentlyContinue
+    if ($content -notmatch 'PUPPETEER_EXECUTABLE_PATH') {
+        Add-Content $envFile "`nPUPPETEER_EXECUTABLE_PATH=$chrome"
+        Write-Host '>> Added PUPPETEER_EXECUTABLE_PATH to .env'
+    } else {
+        Write-Host '>> PUPPETEER_EXECUTABLE_PATH already in .env'
+    }
+
+    cmd /c "pm2 restart wa-bot" | Out-Null
+    Write-Host '>> wa-bot restarted' -ForegroundColor Green
+    Write-Host '=== DONE - open dashboard and add a number ===' -ForegroundColor Green
+} else {
+    Write-Host '>> Chrome install FAILED - check if Chrome exists elsewhere' -ForegroundColor Red
+    Get-ChildItem 'C:\Program Files\Google','C:\Program Files (x86)\Google' -Recurse -Filter chrome.exe -ErrorAction SilentlyContinue |
+        Select-Object -First 3 -ExpandProperty FullName
+}
