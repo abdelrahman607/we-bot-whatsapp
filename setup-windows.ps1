@@ -44,10 +44,33 @@ Write-Host ">> Installing npm packages..."
 Push-Location $APP
 npm install --no-audit --no-fund
 
-# npm v11+ blocks puppeteer's postinstall script — download browsers manually
+# npm v11+ blocks puppeteer's postinstall script — download browsers manually.
+# Auto-extraction sometimes fails; fall back to manual Expand-Archive.
 Write-Host ">> Downloading Chromium for Puppeteer (this takes a few minutes)..."
-npx puppeteer browsers install chrome
-npx puppeteer browsers install chrome-headless-shell
+$cache = "$env:USERPROFILE\.cache\puppeteer"
+
+function Install-PuppeteerBrowser($name, $exeRel) {
+    $dir = "$cache\$name\win64-146.0.7680.31"
+    cmd /c "rmdir /s /q `"$dir`" 2>nul" | Out-Null
+    npx puppeteer browsers install $name 2>&1 | Select-Object -Last 3
+    if (-not (Test-Path "$dir\$exeRel")) {
+        Write-Host "   >> auto-extract failed, extracting manually..."
+        $zip = Get-ChildItem "$cache\$name\*.zip" | Select-Object -First 1
+        if ($zip) {
+            $tmp = "$cache\manual-$name"
+            Expand-Archive $zip.FullName $tmp -Force
+            $inner = Get-ChildItem $tmp -Directory | Select-Object -First 1
+            New-Item -ItemType Directory -Force $dir | Out-Null
+            Move-Item $inner.FullName "$dir\$($inner.Name)"
+            Remove-Item -Recurse -Force $tmp
+        }
+    }
+    if (Test-Path "$dir\$exeRel") { Write-Host "   >> $name OK" -ForegroundColor Green }
+    else { Write-Host "   >> $name FAILED" -ForegroundColor Red }
+}
+
+Install-PuppeteerBrowser 'chrome' 'chrome-win64\chrome.exe'
+Install-PuppeteerBrowser 'chrome-headless-shell' 'chrome-headless-shell-win64\chrome-headless-shell.exe'
 
 # ---------- 5. .env ----------
 if (-not (Test-Path .env)) {
