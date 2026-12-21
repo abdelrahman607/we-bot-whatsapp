@@ -5,7 +5,12 @@ $ErrorActionPreference = 'Continue'
 Set-Location C:\wa-bot
 $cache = "$env:USERPROFILE\.cache\puppeteer"
 
-function Install-PuppeteerBrowser($name, $exeRel) {
+# Disk space check
+$freeGB = [math]::Round((Get-PSDrive C).Free / 1GB, 1)
+Write-Host ">> C: free space: $freeGB GB"
+if ($freeGB -lt 2) { Write-Host "   WARNING: low disk space - Chrome needs ~1.5GB" -ForegroundColor Yellow }
+
+function Install-PuppeteerBrowser($name, $exeName, $exeRel) {
     $dir = "$cache\$name\win64-146.0.7680.31"
     Write-Host ">> Cleaning $name..."
     cmd /c "rmdir /s /q `"$dir`" 2>nul" | Out-Null
@@ -14,16 +19,26 @@ function Install-PuppeteerBrowser($name, $exeRel) {
     npx puppeteer browsers install $name 2>&1 | Select-Object -Last 3
 
     if (-not (Test-Path "$dir\$exeRel")) {
-        Write-Host "   >> auto-extract failed, extracting manually..."
-        $zip = Get-ChildItem "$cache\$name\*.zip" -ErrorAction SilentlyContinue | Select-Object -First 1
+        Write-Host "   >> auto-extract failed, extracting manually (.NET)..."
+        $zip = Get-ChildItem "$cache\$name\*.zip" -ErrorAction SilentlyContinue |
+               Sort-Object Length -Descending | Select-Object -First 1
         if ($zip) {
+            Write-Host "   >> zip: $($zip.Name) ($([math]::Round($zip.Length/1MB)) MB)"
             $tmp = "$cache\manual-$name"
             cmd /c "rmdir /s /q `"$tmp`" 2>nul" | Out-Null
-            Expand-Archive $zip.FullName $tmp -Force
-            $inner = Get-ChildItem $tmp -Directory | Select-Object -First 1
-            New-Item -ItemType Directory -Force $dir | Out-Null
-            Move-Item $inner.FullName "$dir\$($inner.Name)" -Force
-            Remove-Item -Recurse -Force $tmp
+            try {
+                Add-Type -AssemblyName System.IO.Compression.FileSystem
+                [System.IO.Compression.ZipFile]::ExtractToDirectory($zip.FullName, $tmp)
+                $inner = Get-ChildItem $tmp -Directory | Select-Object -First 1
+                if ($inner) {
+                    New-Item -ItemType Directory -Force $dir | Out-Null
+                    Copy-Item -Recurse -Force $inner.FullName "$dir\$($inner.Name)"
+                }
+                Write-Host "   >> extracted OK"
+            } catch {
+                Write-Host "   >> extraction error: $_" -ForegroundColor Red
+            }
+            Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
         } else {
             Write-Host "   >> no zip found to extract" -ForegroundColor Red
         }
@@ -36,8 +51,8 @@ function Install-PuppeteerBrowser($name, $exeRel) {
     }
 }
 
-Install-PuppeteerBrowser 'chrome' 'chrome-win64\chrome.exe'
-Install-PuppeteerBrowser 'chrome-headless-shell' 'chrome-headless-shell-win64\chrome-headless-shell.exe'
+Install-PuppeteerBrowser 'chrome' 'chrome.exe' 'chrome-win64\chrome.exe'
+Install-PuppeteerBrowser 'chrome-headless-shell' 'chrome-headless-shell.exe' 'chrome-headless-shell-win64\chrome-headless-shell.exe'
 
 Write-Host ''
 Write-Host '=== Result ==='
