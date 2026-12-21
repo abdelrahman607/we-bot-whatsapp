@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>WA Bot Dashboard</title>
+    <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+    <!-- Login -->
+    <div id="login-view" class="login-view hidden">
+        <form id="login-form" class="login-card">
+            <h1>WA Bot</h1>
+            <p>Dashboard login</p>
+            <input type="password" id="login-password" placeholder="Password" autocomplete="current-password" />
+            <button type="submit">Login</button>
+            <div id="login-error" class="error-text"></div>
+        </form>
+    </div>
+
+    <!-- App -->
+    <div id="app-view" class="app hidden">
+        <aside class="sidebar">
+            <div class="sidebar-header">
+                <h1>WA Bot</h1>
+                <button id="btn-add" title="Add number">+ Number</button>
+            </div>
+            <div id="sessions-list" class="sessions-list"></div>
+        </aside>
+
+        <main class="main">
+            <!-- QR / status screen -->
+            <div id="session-screen" class="session-screen hidden">
+                <div class="qr-card">
+                    <h2 id="session-title">Link a number</h2>
+                    <div id="qr-box" class="qr-box hidden">
+                        <img id="qr-img" alt="QR code" />
+                        <p class="hint">WhatsApp → Linked devices → Link a device → scan</p>
+                    </div>
+                    <div id="pairing-box" class="hidden">
+                        <p>Pairing code:</p>
+                        <div id="pairing-code" class="pairing-code"></div>
+                    </div>
+                    <div id="status-text" class="status-text"></div>
+                    <div id="error-text" class="error-text"></div>
+                </div>
+            </div>
+
+            <!-- Chats -->
+            <div id="chats-view" class="chats-view hidden">
+                <div class="chat-list" id="chat-list"></div>
+                <div class="chat-pane">
+                    <div class="chat-header" id="chat-header">Select a chat</div>
+                    <div class="messages" id="messages"></div>
+                    <form id="send-form" class="send-form hidden">
+                        <input type="text" id="send-input" placeholder="Type a message..." autocomplete="off" />
+                        <button type="submit">Send</button>
+                    </form>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <div id="toast" class="toast hidden"></div>
+
+    <script src="app.js"></script>
+</body>
+</html>
