@@ -107,6 +107,24 @@ body {
     border-bottom: 1px solid #222d34;
 }
 
+.header-btns {
+    display: flex;
+    gap: 6px;
+}
+
+#btn-qr {
+    background: #202c33;
+    border: 1px solid #2a3942;
+    color: #53bdeb;
+    padding: 8px 10px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-weight: 700;
+    font-size: 12px;
+}
+
+#btn-qr:hover { border-color: #53bdeb; }
+
 .sidebar-header h1 {
     font-size: 18px;
     color: #00a884;
@@ -504,7 +522,8 @@ body {
 
 .modal-card h2 { font-size: 18px; }
 
-.modal-card textarea {
+.modal-card textarea,
+.modal-card input {
     padding: 12px;
     border-radius: 8px;
     border: 1px solid #2a3942;
@@ -512,6 +531,10 @@ body {
     color: #e9edef;
     font-size: 14px;
     font-family: inherit;
+    width: 100%;
+}
+
+.modal-card textarea {
     resize: vertical;
 }
 
@@ -544,6 +567,28 @@ body {
 }
 
 .btn-ghost:hover { color: #e9edef; }
+
+.btn-block {
+    display: block;
+    text-align: center;
+    text-decoration: none;
+    margin-top: 8px;
+}
+
+.qr-preview {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+}
+
+#qr-img2 {
+    width: 240px;
+    height: 240px;
+    background: #fff;
+    border-radius: 8px;
+    padding: 8px;
+}
 
 /* ---------- Toast ---------- */
 .toast {

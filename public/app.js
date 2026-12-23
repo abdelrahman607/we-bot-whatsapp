@@ -399,6 +399,33 @@ $('btn-broadcast-send').addEventListener('click', async () => {
     }
 });
 
+/* ---------- wa.me QR ---------- */
+$('btn-qr').addEventListener('click', () => {
+    $('qr-modal').classList.remove('hidden');
+    $('qr-preview').classList.add('hidden');
+});
+$('btn-qr-cancel').addEventListener('click', () => $('qr-modal').classList.add('hidden'));
+
+$('btn-qr-gen').addEventListener('click', async () => {
+    const phone = $('qr-phone').value.trim();
+    const text = $('qr-text').value.trim();
+    if (!phone) return toast('Enter phone number with country code', true);
+    try {
+        const data = await api(`/api/wa-qr?phone=${encodeURIComponent(phone)}&text=${encodeURIComponent(text)}`);
+        $('qr-img2').src = data.qr;
+        $('qr-link').textContent = data.url;
+        $('qr-download').href = data.qr;
+        $('qr-preview').classList.remove('hidden');
+    } catch (err) {
+        toast(err.message, true);
+    }
+});
+
+$('btn-copy-link').addEventListener('click', () => {
+    navigator.clipboard.writeText($('qr-link').textContent);
+    toast('Link copied');
+});
+
 /* ---------- Utils ---------- */
 function escapeHtml(s) {
     return String(s).replace(/[&<>"']/g, (c) => ({

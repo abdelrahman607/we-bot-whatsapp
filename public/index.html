@@ -34,7 +34,10 @@
         <aside class="sidebar">
             <div class="sidebar-header">
                 <h1>WA Bot</h1>
-                <button id="btn-add" title="Add number">+ Number</button>
+                <div class="header-btns">
+                    <button id="btn-qr" title="wa.me QR">QR</button>
+                    <button id="btn-add" title="Add number">+ Number</button>
+                </div>
             </div>
             <div id="sessions-list" class="sessions-list"></div>
             <div class="sidebar-footer">
@@ -89,6 +92,28 @@
                 </div>
             </div>
         </main>
+    </div>
+
+    <!-- wa.me QR modal -->
+    <div id="qr-modal" class="modal hidden">
+        <div class="modal-card">
+            <h2>WhatsApp QR (Click to Chat)</h2>
+            <p class="hint">Customers scan this QR → WhatsApp opens a chat with your number.</p>
+            <input type="text" id="qr-phone" placeholder="Phone with country code e.g. 201001234567" />
+            <input type="text" id="qr-text" placeholder="Pre-filled message (optional)" />
+            <div id="qr-preview" class="qr-preview hidden">
+                <img id="qr-img2" alt="wa.me QR" />
+                <div class="api-row">
+                    <code id="qr-link"></code>
+                    <button id="btn-copy-link" title="Copy link">📋</button>
+                </div>
+                <a id="qr-download" class="btn-primary btn-block" download="whatsapp-qr.png">Download QR</a>
+            </div>
+            <div class="modal-actions">
+                <button id="btn-qr-cancel" class="btn-ghost">Close</button>
+                <button id="btn-qr-gen" class="btn-primary">Generate</button>
+            </div>
+        </div>
     </div>
 
     <!-- Broadcast modal -->

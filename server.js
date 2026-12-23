@@ -6,6 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const { SessionManager } = require('./src/sessions');
 const store = require('./src/store');
+const QRCode = require('qrcode');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -140,6 +141,23 @@ app.use('/api', (req, res, next) => {
 
 app.get('/api/me', (req, res) => {
     res.json({ user: store.publicUser(req.user) });
+});
+
+// wa.me "Click to Chat" QR generator
+app.get('/api/wa-qr', async (req, res) => {
+    try {
+        const phone = String(req.query.phone || '').replace(/\D/g, '');
+        const text = String(req.query.text || '');
+        if (!phone || phone.length < 8) {
+            return res.status(400).json({ error: 'valid phone number required (with country code)' });
+        }
+        let url = `https://wa.me/${phone}`;
+        if (text) url += `?text=${encodeURIComponent(text)}`;
+        const qr = await QRCode.toDataURL(url, { width: 400, margin: 2 });
+        res.json({ url, qr });
+    } catch (err) {
+        res.status(500).json({ error: String(err.message || err) });
+    }
 });
 
 // ---------- Website API (per-user API key) ----------
