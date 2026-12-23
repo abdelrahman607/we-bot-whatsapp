@@ -60,6 +60,12 @@ function showApp() {
     $('auth-view').classList.add('hidden');
     $('app-view').classList.remove('hidden');
     $('btn-admin').classList.toggle('hidden', state.role !== 'admin');
+    if (state.user) {
+        $('user-name').textContent = state.user.username;
+        $('api-key').textContent = state.user.apiKey || '';
+        const av = $('user-avatar');
+        if (av) av.textContent = (state.user.username || '?')[0].toUpperCase();
+    }
     refreshSessions();
 }
 
@@ -602,6 +608,8 @@ function fmtTime(ts) {
         state.role = data.user.role;
         $('user-name').textContent = data.user.username;
         $('api-key').textContent = data.user.apiKey;
+        const av = $('user-avatar');
+        if (av) av.textContent = (data.user.username || '?')[0].toUpperCase();
         showApp();
     } catch {
         showAuth();
