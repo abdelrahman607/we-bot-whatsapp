@@ -2,6 +2,7 @@ const path = require('path');
 const fs = require('fs');
 const QRCode = require('qrcode');
 const { Client, LocalAuth } = require('whatsapp-web.js');
+const store = require('./store');
 
 const AUTH_PATH = process.env.AUTH_PATH || path.join(__dirname, '..', 'wwebjs_auth');
 
@@ -14,23 +15,26 @@ const PUPPETEER_ARGS = [
     '--disable-features=IsolateOrigins,site-per-process',
 ];
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
 class SessionManager {
     constructor() {
-        this.sessions = new Map();
+        this.sessions = new Map(); // id -> { client, info }
     }
 
-    create(name) {
-        const id = String(name)
-            .trim()
-            .toLowerCase()
-            .replace(/[^a-z0-9_-]+/g, '-')
-            .replace(/^-+|-+$/g, '');
-        if (!id) throw new Error('invalid session name');
+    sessionId(userId, name) {
+        return `u${userId}-${store.slug(name)}`;
+    }
+
+    create(userId, name) {
+        const id = this.sessionId(userId, name);
+        if (id.endsWith('-')) throw new Error('invalid session name');
         if (this.sessions.has(id)) return this.sessions.get(id).info;
 
         const info = {
             id,
-            name,
+            userId,
+            name: String(name).trim(),
             status: 'starting', // starting | qr | authenticated | ready | auth_failure | disconnected | error
             qr: null,
             pairingCode: null,
@@ -54,6 +58,7 @@ class SessionManager {
 
         const session = { client, info };
         this.sessions.set(id, session);
+        store.addSessionMeta(userId, info.name);
 
         client.on('qr', async (qr) => {
             try {
@@ -90,28 +95,42 @@ class SessionManager {
         return info;
     }
 
+    // Re-create clients for sessions saved before a restart
+    restoreAll() {
+        for (const meta of store.allSessionMeta()) {
+            try {
+                this.create(meta.userId, meta.name);
+            } catch (err) {
+                console.error(`restore failed for ${meta.key}:`, err.message);
+            }
+        }
+    }
+
     get(id) {
         return this.sessions.get(id);
     }
 
-    list() {
-        return [...this.sessions.values()].map((s) => ({ ...s.info }));
+    list(userId) {
+        return [...this.sessions.values()]
+            .filter((s) => s.info.userId === userId)
+            .map((s) => ({ ...s.info }));
     }
 
-    async remove(id) {
+    async remove(userId, id) {
         const s = this.sessions.get(id);
-        if (!s) return false;
+        if (!s || s.info.userId !== userId) return false;
         try {
             await s.client.destroy();
         } catch {}
         this.sessions.delete(id);
+        store.removeSessionMeta(id);
         fs.rm(path.join(AUTH_PATH, id), { recursive: true, force: true }, () => {});
         return true;
     }
 
-    requireReady(id) {
+    requireReady(userId, id) {
         const s = this.sessions.get(id);
-        if (!s) throw new Error(`session "${id}" not found`);
+        if (!s || s.info.userId !== userId) throw new Error(`session "${id}" not found`);
         if (s.info.status !== 'ready') {
             throw new Error(`session "${id}" is not ready (status: ${s.info.status})`);
         }
@@ -124,18 +143,36 @@ class SessionManager {
         return `${digits}@c.us`;
     }
 
-    async send(id, to, message) {
-        const client = this.requireReady(id);
+    async send(userId, id, to, message) {
+        const client = this.requireReady(userId, id);
         return client.sendMessage(SessionManager.toChatId(to), message);
     }
 
-    async sendToChat(id, chatId, message) {
-        const client = this.requireReady(id);
+    async sendToChat(userId, id, chatId, message) {
+        const client = this.requireReady(userId, id);
         return client.sendMessage(chatId, message);
     }
 
-    async chats(id) {
-        const client = this.requireReady(id);
+    async broadcast(userId, id, targets, message) {
+        const client = this.requireReady(userId, id);
+        const results = [];
+        for (const target of targets) {
+            const chatId = String(target).includes('@')
+                ? String(target)
+                : SessionManager.toChatId(target);
+            try {
+                await client.sendMessage(chatId, message);
+                results.push({ target: chatId, ok: true });
+            } catch (err) {
+                results.push({ target: chatId, ok: false, error: String(err.message || err) });
+            }
+            await sleep(800); // small delay between sends
+        }
+        return results;
+    }
+
+    async chats(userId, id) {
+        const client = this.requireReady(userId, id);
         const chats = await client.getChats();
         return chats
             .map((c) => ({
@@ -156,8 +193,8 @@ class SessionManager {
             .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
     }
 
-    async messages(id, chatId, limit = 80) {
-        const client = this.requireReady(id);
+    async messages(userId, id, chatId, limit = 80) {
+        const client = this.requireReady(userId, id);
         const chat = await client.getChatById(chatId);
         const msgs = await chat.fetchMessages({ limit });
         return msgs

@@ -1,58 +1,58 @@
-# WA Bot — WhatsApp Dashboard + API
+# WA Bot — WhatsApp Dashboard + API (multi-user)
 
-بوت واتساب متعدد الأرقام مبني على [whatsapp-web.js](https://github.com/wwebjs/whatsapp-web.js)، فيه:
+بوت واتساب متعدد الأرقام والمستخدمين مبني على [whatsapp-web.js](https://github.com/wwebjs/whatsapp-web.js):
 
-- **داشبورد ويب** لإدارة أي عدد أرقام: مسح QR لكل رقم، مشاهدة المحادثات، إرسال واستقبال رسايل
-- **REST API** محمي بمفتاح — موقعك يبعت رسايل واتساب من خلاله
+- **حسابات متعددة** — كل مستخدم يسجل دخول، يربط أرقامه بالـ QR، ويشوف ويبعت من أرقامه بس
+- **داشبورد ويب** — محادثات، إرسال، استقبال، حالة كل رقم
+- **Broadcast** — إرسال نفس الرسالة لعدة شاتات/أرقام دفعة واحدة
+- **REST API** — كل مستخدم عنده API key خاص بيه لموقعه
+- **استمرارية** — الجلسات بتترجع تلقائيًا بعد restart
 
 ## التشغيل المحلي
 
 ```bash
 npm install
-cp .env.example .env   # وحط باسورد الداش بورد + API key
 npm start
 ```
 
-افتح `http://localhost:3000`
+افتح `http://localhost:3000` → Register حساب → Add number → امسح QR
 
-## النشر على Render (مجاني)
+## النشر على VPS (Windows أو Linux)
 
-1. ارفع الفولدر ده على GitHub repo
-2. في [Render](https://render.com): **New → Blueprint** واختار الـ repo
-   - `render.yaml` هينشئ الخدمة ويولّد `DASHBOARD_PASSWORD` و `API_KEY` تلقائيًا
-3. أو يدويًا: **New → Web Service → Docker**
-4. بعد النشر هتلاقي الباسورد والـ API key في **Environment** في لوحة Render
-
-> ⚠️ الخطة المجانية: بتنام بعد 15 دقيقة بدون زيارات وبتاخد ~50 ثانية تصحى. كمان الـ filesystem مؤقت — لو عملت redeploy هتمسح جلسات الواتساب ولازم تمسح QR تاني.
-
-## النشر على Railway
-
-1. ارفع الفولدر على GitHub
-2. في Railway: **New Project → Deploy from GitHub repo**
-3. Dockerfile هيتركب تلقائيًا
-4. ضيف env vars: `DASHBOARD_PASSWORD`, `API_KEY`
-
-## ربط دومينك
-
-- **Render:** Service → Settings → Custom Domain → ضيف `bot.yourdomain.com`
-- **Railway:** Settings → Networking → Custom Domain
-- بعدها اعمل CNAME record في DNS بتاع دومينك يشاور على الدومين اللي Render/Railway بيدوهولك
+- **Windows (RDP):** `powershell -ExecutionPolicy Bypass -File setup-windows.ps1`
+- **Linux:** `bash setup-vps.sh`
+- **Chrome fix (لو Puppeteer فشل):** `powershell -ExecutionPolicy Bypass -File fix-chrome.ps1`
+- **دومين + HTTPS (Cloudflare):** `powershell -ExecutionPolicy Bypass -File setup-tunnel.ps1`
 
 ## استخدام الـ API من موقعك
 
-موقعك (على هوستنجر مثلًا) يبعت رسايل واتساب كده:
+كل مستخدم يلاقي الـ API key بتاعه في الداش بورد (آخر الشريط الجانبي).
 
 ```js
 fetch('https://bot.yourdomain.com/api/v1/send', {
     method: 'POST',
     headers: {
         'Content-Type': 'application/json',
-        'X-API-Key': 'YOUR_API_KEY',
+        'X-API-Key': 'USER_API_KEY',
     },
     body: JSON.stringify({
-        session: 'main',        // اسم الرقم اللي هيبعت (اللي حطيته لما ضفت الرقم)
-        to: '201001234567',     // رقم الموبايل بالميعاد الدولي بدون +
+        session: 'main',        // اسم الرقم (أو id كامل u1-main)
+        to: '201001234567',     // رقم بالميعاد الدولي بدون +
         message: 'أهلاً بيك!',
+    }),
+});
+```
+
+### Broadcast عبر الـ API
+
+```js
+fetch('https://bot.yourdomain.com/api/v1/broadcast', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-API-Key': 'USER_API_KEY' },
+    body: JSON.stringify({
+        session: 'main',
+        targets: ['201001234567', '201009998877', '12345@c.us'],  // أرقام أو chat ids
+        message: 'عرض خاص!',
     }),
 });
 ```
@@ -62,28 +62,12 @@ fetch('https://bot.yourdomain.com/api/v1/send', {
 | Method | Path | الوصف |
 |--------|------|-------|
 | POST | `/api/v1/send` | إرسال رسالة `{session, to, message}` |
-| GET | `/api/v1/sessions` | حالة الأرقام `{id, name, status, phone}` |
+| POST | `/api/v1/broadcast` | إرسال لعدة أهداف `{session, targets[], message}` |
+| GET | `/api/v1/sessions` | حالة أرقام المستخدم |
 
-### مثال PHP (لو موقعك PHP على هوستنجر)
+## ملاحظات
 
-```php
-$ch = curl_init('https://bot.yourdomain.com/api/v1/send');
-curl_setopt_array($ch, [
-    CURLOPT_RETURNTRANSFER => true,
-    CURLOPT_POST => true,
-    CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'X-API-Key: YOUR_API_KEY'],
-    CURLOPT_POSTFIELDS => json_encode([
-        'session' => 'main',
-        'to' => '201001234567',
-        'message' => 'أهلاً بيك!',
-    ]),
-]);
-$response = curl_exec($ch);
-```
-
-## ملاحظات مهمة
-
-- **متطلبات:** Node.js 18+ — Dockerfile بيجهز كل حاجة تلقائيًا
-- **الذاكرة:** كل رقم بيفتح Chromium (~300-500MB). على Render المجاني (512MB) رقم واحد بس realistically — لو عايز أكتر لازم الخطة المدفوعة أو VPS
-- **الجلسات:** بتتحفظ في `wwebjs_auth/` — لو عايزها تفضل بعد restart لازم volume (Render/Railway بيدعموا volumes في الخطط المدفوعة)
-- **الحظر:** واتساب ممكن يحظر الأرقام اللي بتبعت رسايل كتير أو سبام — استخدم الأرقام بحكمة
+- **التسجيل مفتوح** — أي حد يقدر يعمل حساب. لو عايز تحكم في مين يسجل، قولي أضيف قائمة بيضاء
+- **الذاكرة:** كل رقم ≈ 400MB Chromium — VPS بـ 4GB يشيل ~8 أرقام
+- **الجلسات** بتتحفظ في `wwebjs_auth/` + `data/` — متعملش wipe للـ volume
+- **الحظر:** واتساب ممكن يحظر الأرقام اللي بتبعت كتير — البث بيعمل delay 0.8s بين كل رسالة

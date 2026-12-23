@@ -2,8 +2,10 @@ require('dotenv').config();
 const express = require('express');
 const cookieParser = require('cookie-parser');
 const crypto = require('crypto');
+const fs = require('fs');
 const path = require('path');
 const { SessionManager } = require('./src/sessions');
+const store = require('./src/store');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -13,57 +15,111 @@ app.use(cookieParser());
 app.use(express.static(path.join(__dirname, 'public')));
 
 const manager = new SessionManager();
-
-// ---------- Dashboard auth ----------
-const DASH_PASSWORD =
-    process.env.DASHBOARD_PASSWORD || crypto.randomBytes(8).toString('hex');
-if (!process.env.DASHBOARD_PASSWORD) {
-    console.warn(`[auth] DASHBOARD_PASSWORD not set — generated: ${DASH_PASSWORD}`);
-}
-
-const COOKIE_NAME = 'wa_dash';
-const tokens = new Set();
+manager.restoreAll(); // re-connect sessions saved before restart
 
 function safeEqual(a, b) {
-    const ba = Buffer.from(String(a));
-    const bb = Buffer.from(String(b));
-    return ba.length === bb.length && crypto.timingSafeEqual(ba, bb);
+    const ba = Buffer.from(String(a ?? ''));
+    const bb = Buffer.from(String(b ?? ''));
+    return ba.length === bb.length && ba.length > 0 && crypto.timingSafeEqual(ba, bb);
 }
 
-app.post('/api/login', (req, res) => {
-    const { password } = req.body || {};
-    if (!safeEqual(password, DASH_PASSWORD)) {
-        return res.status(401).json({ error: 'wrong password' });
-    }
-    const token = crypto.randomBytes(32).toString('hex');
-    tokens.add(token);
-    res.cookie(COOKIE_NAME, token, {
+function setUserCookie(res, userId) {
+    res.cookie(COOKIE_NAME, makeUserCookie(userId), {
         httpOnly: true,
         sameSite: 'lax',
-        maxAge: 7 * 24 * 60 * 60 * 1000,
+        maxAge: COOKIE_TTL,
     });
-    res.json({ ok: true });
+}
+
+// ---------- User auth (signed cookie - survives restarts) ----------
+const COOKIE_NAME = 'wa_user';
+const COOKIE_TTL = 30 * 24 * 60 * 60 * 1000;
+
+// Persistent secret so logins survive restarts
+const SECRET_FILE = path.join(__dirname, 'data', 'secret.key');
+let AUTH_SECRET = process.env.AUTH_SECRET;
+if (!AUTH_SECRET) {
+    try {
+        AUTH_SECRET = fs.readFileSync(SECRET_FILE, 'utf8').trim();
+    } catch {}
+    if (!AUTH_SECRET) {
+        AUTH_SECRET = crypto.randomBytes(32).toString('hex');
+        fs.mkdirSync(path.dirname(SECRET_FILE), { recursive: true });
+        fs.writeFileSync(SECRET_FILE, AUTH_SECRET);
+    }
+}
+
+function sign(value) {
+    return crypto.createHmac('sha256', AUTH_SECRET).update(value).digest('hex');
+}
+
+function makeUserCookie(userId) {
+    const exp = Date.now() + COOKIE_TTL;
+    return `${userId}.${exp}.${sign(`${userId}.${exp}`)}`;
+}
+
+function readUserCookie(req) {
+    const raw = req.cookies?.[COOKIE_NAME];
+    if (!raw) return null;
+    const [uid, exp, sig] = String(raw).split('.');
+    if (!uid || !exp || !sig) return null;
+    if (Date.now() > Number(exp)) return null;
+    const expected = sign(`${uid}.${exp}`);
+    const a = Buffer.from(sig);
+    const b = Buffer.from(expected);
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+    return Number(uid);
+}
+
+app.post('/api/register', (req, res) => {
+    const username = String(req.body?.username || '').trim();
+    const password = String(req.body?.password || '');
+    if (!/^[a-zA-Z0-9_]{3,20}$/.test(username)) {
+        return res.status(400).json({ error: 'username: 3-20 letters/numbers/underscore' });
+    }
+    if (password.length < 6) {
+        return res.status(400).json({ error: 'password must be at least 6 characters' });
+    }
+    if (store.findUserByUsername(username)) {
+        return res.status(409).json({ error: 'username already taken' });
+    }
+    const user = store.createUser(username, password);
+    setUserCookie(res, user.id);
+    res.json({ ok: true, user: store.publicUser(user) });
+});
+
+app.post('/api/login', (req, res) => {
+    const username = String(req.body?.username || '').trim();
+    const password = String(req.body?.password || '');
+    const user = store.findUserByUsername(username);
+    if (!user || !store.verifyPassword(user, password)) {
+        return res.status(401).json({ error: 'wrong username or password' });
+    }
+    setUserCookie(res, user.id);
+    res.json({ ok: true, user: store.publicUser(user) });
 });
 
 app.post('/api/logout', (req, res) => {
-    tokens.delete(req.cookies?.[COOKIE_NAME]);
     res.clearCookie(COOKIE_NAME);
     res.json({ ok: true });
 });
 
 app.use('/api', (req, res, next) => {
-    if (req.path === '/login' || req.path === '/logout' || req.path.startsWith('/v1')) {
+    if (['/login', '/register', '/logout'].includes(req.path) || req.path.startsWith('/v1')) {
         return next();
     }
-    const token = req.cookies?.[COOKIE_NAME];
-    if (!token || !tokens.has(token)) {
-        return res.status(401).json({ error: 'unauthorized' });
-    }
+    const userId = readUserCookie(req);
+    const user = userId && store.findUserById(userId);
+    if (!user) return res.status(401).json({ error: 'unauthorized' });
+    req.user = user;
     next();
 });
 
-// ---------- Public API for your website ----------
-const API_KEY = process.env.API_KEY || '';
+app.get('/api/me', (req, res) => {
+    res.json({ user: store.publicUser(req.user) });
+});
+
+// ---------- Website API (per-user API key) ----------
 const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || '*')
     .split(',')
     .map((o) => o.trim());
@@ -79,18 +135,20 @@ app.use('/api/v1', (req, res, next) => {
     if (req.method === 'OPTIONS') return res.sendStatus(204);
     next();
 });
-if (!API_KEY) {
-    console.warn('[api] API_KEY not set — /api/v1 endpoints are DISABLED');
-}
 
 app.use('/api/v1', (req, res, next) => {
-    if (!API_KEY) return res.status(503).json({ error: 'api disabled' });
     const key = req.get('X-API-Key') || req.query.key;
-    if (!safeEqual(key, API_KEY)) {
-        return res.status(401).json({ error: 'invalid api key' });
-    }
+    const user = key && store.findUserByApiKey(key);
+    if (!user) return res.status(401).json({ error: 'invalid api key' });
+    req.user = user;
     next();
 });
+
+// Accept session name ("main") or id ("u1-main") from API users
+function resolveSessionId(user, ref) {
+    const s = String(ref || '');
+    return s.startsWith(`u${user.id}-`) ? s : `u${user.id}-${store.slug(s)}`;
+}
 
 app.post('/api/v1/send', async (req, res) => {
     try {
@@ -98,8 +156,24 @@ app.post('/api/v1/send', async (req, res) => {
         if (!session || !to || !message) {
             return res.status(400).json({ error: 'session, to and message are required' });
         }
-        const result = await manager.send(session, to, message);
+        const result = await manager.send(req.user.id, resolveSessionId(req.user, session), to, message);
         res.json({ ok: true, id: result?.id?._serialized });
+    } catch (err) {
+        res.status(400).json({ error: err.message });
+    }
+});
+
+app.post('/api/v1/broadcast', async (req, res) => {
+    try {
+        const { session, targets, message } = req.body || {};
+        if (!session || !Array.isArray(targets) || !targets.length || !message) {
+            return res.status(400).json({ error: 'session, targets[] and message are required' });
+        }
+        if (targets.length > 200) {
+            return res.status(400).json({ error: 'max 200 targets per broadcast' });
+        }
+        const results = await manager.broadcast(req.user.id, resolveSessionId(req.user, session), targets, message);
+        res.json({ ok: true, results });
     } catch (err) {
         res.status(400).json({ error: err.message });
     }
@@ -108,39 +182,39 @@ app.post('/api/v1/send', async (req, res) => {
 app.get('/api/v1/sessions', (req, res) => {
     res.json(
         manager
-            .list()
+            .list(req.user.id)
             .map(({ id, name, status, phone }) => ({ id, name, status, phone }))
     );
 });
 
-// ---------- Dashboard endpoints ----------
+// ---------- Dashboard endpoints (per-user) ----------
 app.get('/api/sessions', (req, res) => {
-    res.json(manager.list());
+    res.json(manager.list(req.user.id));
 });
 
 app.post('/api/sessions', (req, res) => {
     try {
         const { name } = req.body || {};
-        res.json(manager.create(name || `number-${Date.now()}`));
+        res.json(manager.create(req.user.id, name || `number-${Date.now()}`));
     } catch (err) {
         res.status(400).json({ error: err.message });
     }
 });
 
 app.delete('/api/sessions/:id', async (req, res) => {
-    const ok = await manager.remove(req.params.id);
+    const ok = await manager.remove(req.user.id, req.params.id);
     res.status(ok ? 200 : 404).json({ ok });
 });
 
 app.get('/api/sessions/:id/qr', (req, res) => {
     const s = manager.get(req.params.id);
-    if (!s) return res.status(404).json({ error: 'not found' });
+    if (!s || s.info.userId !== req.user.id) return res.status(404).json({ error: 'not found' });
     res.json({ status: s.info.status, qr: s.info.qr, pairingCode: s.info.pairingCode });
 });
 
 app.get('/api/sessions/:id/chats', async (req, res) => {
     try {
-        res.json(await manager.chats(req.params.id));
+        res.json(await manager.chats(req.user.id, req.params.id));
     } catch (err) {
         res.status(400).json({ error: err.message });
     }
@@ -149,7 +223,7 @@ app.get('/api/sessions/:id/chats', async (req, res) => {
 app.get('/api/sessions/:id/messages', async (req, res) => {
     try {
         const limit = Math.min(parseInt(req.query.limit) || 80, 200);
-        res.json(await manager.messages(req.params.id, req.query.chat, limit));
+        res.json(await manager.messages(req.user.id, req.params.id, req.query.chat, limit));
     } catch (err) {
         res.status(400).json({ error: err.message });
     }
@@ -161,8 +235,24 @@ app.post('/api/sessions/:id/send', async (req, res) => {
         if (!to || !message) {
             return res.status(400).json({ error: 'to and message are required' });
         }
-        const result = await manager.sendToChat(req.params.id, to, message);
+        const result = await manager.sendToChat(req.user.id, req.params.id, to, message);
         res.json({ ok: true, id: result?.id?._serialized });
+    } catch (err) {
+        res.status(400).json({ error: err.message });
+    }
+});
+
+app.post('/api/sessions/:id/broadcast', async (req, res) => {
+    try {
+        const { targets, message } = req.body || {};
+        if (!Array.isArray(targets) || !targets.length || !message) {
+            return res.status(400).json({ error: 'targets[] and message are required' });
+        }
+        if (targets.length > 200) {
+            return res.status(400).json({ error: 'max 200 targets per broadcast' });
+        }
+        const results = await manager.broadcast(req.user.id, req.params.id, targets, message);
+        res.json({ ok: true, results });
     } catch (err) {
         res.status(400).json({ error: err.message });
     }
@@ -171,5 +261,5 @@ app.post('/api/sessions/:id/send', async (req, res) => {
 app.get('/healthz', (req, res) => res.json({ ok: true }));
 
 app.listen(PORT, '0.0.0.0', () => {
-    console.log(`wa-bot listening on :${PORT}`);
+    console.log(`wa-bot listening on :${PORT} — ${store.allSessionMeta().length} saved sessions`);
 });

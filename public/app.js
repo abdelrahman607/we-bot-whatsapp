@@ -1,7 +1,9 @@
 const state = {
+    user: null,
     sessions: [],
     selectedSession: null,
     selectedChat: null,
+    selectedChats: new Set(),
     chats: [],
     timers: {},
 };
@@ -21,8 +23,8 @@ async function api(path, opts = {}) {
         credentials: 'same-origin',
         ...opts,
     });
-    if (res.status === 401) {
-        showLogin();
+    if (res.status === 401 && !path.includes('/login') && !path.includes('/register')) {
+        showAuth();
         throw new Error('unauthorized');
     }
     const data = await res.json().catch(() => ({}));
@@ -30,30 +32,75 @@ async function api(path, opts = {}) {
     return data;
 }
 
-/* ---------- Login ---------- */
-function showLogin() {
+/* ---------- Auth ---------- */
+function showAuth() {
+    stopTimers();
     $('app-view').classList.add('hidden');
-    $('login-view').classList.remove('hidden');
+    $('auth-view').classList.remove('hidden');
 }
 
 function showApp() {
-    $('login-view').classList.add('hidden');
+    $('auth-view').classList.add('hidden');
     $('app-view').classList.remove('hidden');
     refreshSessions();
 }
 
+function switchTab(which) {
+    $('tab-login').classList.toggle('active', which === 'login');
+    $('tab-register').classList.toggle('active', which === 'register');
+    $('login-form').classList.toggle('hidden', which !== 'login');
+    $('register-form').classList.toggle('hidden', which !== 'register');
+    $('auth-error').textContent = '';
+}
+
+$('tab-login').addEventListener('click', () => switchTab('login'));
+$('tab-register').addEventListener('click', () => switchTab('register'));
+
 $('login-form').addEventListener('submit', async (e) => {
     e.preventDefault();
-    $('login-error').textContent = '';
+    $('auth-error').textContent = '';
     try {
-        await api('/api/login', {
+        const data = await api('/api/login', {
             method: 'POST',
-            body: JSON.stringify({ password: $('login-password').value }),
+            body: JSON.stringify({
+                username: $('login-username').value,
+                password: $('login-password').value,
+            }),
         });
+        state.user = data.user;
         showApp();
     } catch (err) {
-        $('login-error').textContent = err.message;
+        $('auth-error').textContent = err.message;
     }
+});
+
+$('register-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    $('auth-error').textContent = '';
+    try {
+        const data = await api('/api/register', {
+            method: 'POST',
+            body: JSON.stringify({
+                username: $('reg-username').value,
+                password: $('reg-password').value,
+            }),
+        });
+        state.user = data.user;
+        showApp();
+    } catch (err) {
+        $('auth-error').textContent = err.message;
+    }
+});
+
+$('btn-logout').addEventListener('click', async () => {
+    await api('/api/logout', { method: 'POST' });
+    state.user = null;
+    showAuth();
+});
+
+$('btn-copy-key').addEventListener('click', () => {
+    navigator.clipboard.writeText(state.user?.apiKey || '');
+    toast('API key copied');
 });
 
 /* ---------- Sessions ---------- */
@@ -64,9 +111,7 @@ async function refreshSessions() {
         pollSessionScreens();
         if (state.selectedSession) {
             const s = state.sessions.find((x) => x.id === state.selectedSession);
-            if (!s || s.status !== 'ready') {
-                showSessionScreen();
-            }
+            if (!s || s.status !== 'ready') showSessionScreen();
         }
     } catch {}
 }
@@ -107,6 +152,7 @@ function renderSessions() {
 function selectSession(id) {
     state.selectedSession = id;
     state.selectedChat = null;
+    state.selectedChats.clear();
     renderSessions();
     const s = state.sessions.find((x) => x.id === id);
     if (s && s.status === 'ready') {
@@ -164,9 +210,6 @@ async function pollSessionScreens() {
             }
             $('pairing-box').classList.add('hidden');
         } catch {}
-    } else if (s.status === 'authenticated') {
-        $('qr-box').classList.add('hidden');
-        $('pairing-box').classList.add('hidden');
     } else {
         $('qr-box').classList.add('hidden');
         $('pairing-box').classList.add('hidden');
@@ -183,11 +226,18 @@ async function pollSessionScreens() {
 /* ---------- Chats ---------- */
 function startChatPolling() {
     clearInterval(state.timers.chats);
-    clearInterval(state.timers.msgs);
     state.timers.chats = setInterval(() => {
         if (state.selectedSession && state.selectedChat) refreshMessages();
         else refreshChats();
     }, 4000);
+}
+
+function stopTimers() {
+    Object.values(state.timers).forEach((t) => {
+        clearInterval(t);
+        clearTimeout(t);
+    });
+    state.timers = {};
 }
 
 async function refreshChats() {
@@ -195,9 +245,7 @@ async function refreshChats() {
     try {
         state.chats = await api(`/api/sessions/${state.selectedSession}/chats`);
         renderChats();
-    } catch (err) {
-        // session may have dropped
-    }
+    } catch {}
 }
 
 function renderChats() {
@@ -211,8 +259,10 @@ function renderChats() {
               (c.lastMessage.type !== 'chat' ? `[${c.lastMessage.type}] ` : '') +
               (c.lastMessage.body || '')
             : '';
+        const checked = state.selectedChats.has(c.id) ? 'checked' : '';
         div.innerHTML = `
             <div class="row">
+                <input type="checkbox" class="chat-check" ${checked} />
                 <span class="cname">${escapeHtml(c.name)}</span>
                 <span class="ctime">${fmtTime(c.timestamp)}</span>
             </div>
@@ -221,9 +271,23 @@ function renderChats() {
                 ${c.unreadCount ? `<span class="unread">${c.unreadCount}</span>` : ''}
             </div>
         `;
+        div.querySelector('.chat-check').addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (state.selectedChats.has(c.id)) state.selectedChats.delete(c.id);
+            else state.selectedChats.add(c.id);
+            updateBroadcastBtn();
+        });
         div.addEventListener('click', () => selectChat(c));
         list.appendChild(div);
     }
+    updateBroadcastBtn();
+}
+
+function updateBroadcastBtn() {
+    const n = state.selectedChats.size;
+    const btn = $('btn-broadcast');
+    btn.classList.toggle('hidden', n === 0);
+    btn.textContent = `Send to selected (${n})`;
 }
 
 async function selectChat(c) {
@@ -280,6 +344,46 @@ $('send-form').addEventListener('submit', async (e) => {
     }
 });
 
+/* ---------- Broadcast ---------- */
+$('btn-broadcast').addEventListener('click', () => {
+    if (!state.selectedChats.size) return;
+    $('broadcast-count').textContent = `Sending to ${state.selectedChats.size} chat(s)`;
+    $('broadcast-result').textContent = '';
+    $('broadcast-msg').value = '';
+    $('broadcast-modal').classList.remove('hidden');
+});
+
+$('btn-broadcast-cancel').addEventListener('click', () => {
+    $('broadcast-modal').classList.add('hidden');
+});
+
+$('btn-broadcast-send').addEventListener('click', async () => {
+    const message = $('broadcast-msg').value.trim();
+    if (!message) return;
+    const targets = [...state.selectedChats];
+    const btn = $('btn-broadcast-send');
+    btn.disabled = true;
+    $('broadcast-result').textContent = 'Sending...';
+    try {
+        const data = await api(`/api/sessions/${state.selectedSession}/broadcast`, {
+            method: 'POST',
+            body: JSON.stringify({ targets, message }),
+        });
+        const ok = data.results.filter((r) => r.ok).length;
+        const fail = data.results.length - ok;
+        $('broadcast-result').textContent = `Done: ${ok} sent, ${fail} failed`;
+        if (fail === 0) {
+            state.selectedChats.clear();
+            setTimeout(() => $('broadcast-modal').classList.add('hidden'), 1200);
+        }
+        refreshChats();
+    } catch (err) {
+        $('broadcast-result').textContent = err.message;
+    } finally {
+        btn.disabled = false;
+    }
+});
+
 /* ---------- Utils ---------- */
 function escapeHtml(s) {
     return String(s).replace(/[&<>"']/g, (c) => ({
@@ -296,9 +400,12 @@ function fmtTime(ts) {
 /* ---------- Boot ---------- */
 (async () => {
     try {
-        await api('/api/sessions');
+        const data = await api('/api/me');
+        state.user = data.user;
+        $('user-name').textContent = data.user.username;
+        $('api-key').textContent = data.user.apiKey;
         showApp();
     } catch {
-        showLogin();
+        showAuth();
     }
 })();

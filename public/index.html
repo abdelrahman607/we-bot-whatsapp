@@ -3,19 +3,30 @@
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>WA Bot Dashboard</title>
+    <title>WA Bot</title>
     <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-    <!-- Login -->
-    <div id="login-view" class="login-view hidden">
-        <form id="login-form" class="login-card">
+    <!-- Auth -->
+    <div id="auth-view" class="login-view hidden">
+        <div class="login-card">
             <h1>WA Bot</h1>
-            <p>Dashboard login</p>
-            <input type="password" id="login-password" placeholder="Password" autocomplete="current-password" />
-            <button type="submit">Login</button>
-            <div id="login-error" class="error-text"></div>
-        </form>
+            <div class="tabs">
+                <button id="tab-login" class="tab active" type="button">Login</button>
+                <button id="tab-register" class="tab" type="button">Register</button>
+            </div>
+            <form id="login-form">
+                <input type="text" id="login-username" placeholder="Username" autocomplete="username" />
+                <input type="password" id="login-password" placeholder="Password" autocomplete="current-password" />
+                <button type="submit">Login</button>
+            </form>
+            <form id="register-form" class="hidden">
+                <input type="text" id="reg-username" placeholder="Username (3-20 chars)" autocomplete="username" />
+                <input type="password" id="reg-password" placeholder="Password (min 6)" autocomplete="new-password" />
+                <button type="submit">Create account</button>
+            </form>
+            <div id="auth-error" class="error-text"></div>
+        </div>
     </div>
 
     <!-- App -->
@@ -26,6 +37,19 @@
                 <button id="btn-add" title="Add number">+ Number</button>
             </div>
             <div id="sessions-list" class="sessions-list"></div>
+            <div class="sidebar-footer">
+                <div class="user-info">
+                    <span id="user-name"></span>
+                    <button id="btn-logout" title="Logout">⏻</button>
+                </div>
+                <div class="api-box">
+                    <label>Your API key (for your website):</label>
+                    <div class="api-row">
+                        <code id="api-key"></code>
+                        <button id="btn-copy-key" title="Copy">📋</button>
+                    </div>
+                </div>
+            </div>
         </aside>
 
         <main class="main">
@@ -48,7 +72,13 @@
 
             <!-- Chats -->
             <div id="chats-view" class="chats-view hidden">
-                <div class="chat-list" id="chat-list"></div>
+                <div class="chat-col">
+                    <div class="chat-col-header">
+                        <span>Chats</span>
+                        <button id="btn-broadcast" class="btn-broadcast hidden">Send to selected</button>
+                    </div>
+                    <div class="chat-list" id="chat-list"></div>
+                </div>
                 <div class="chat-pane">
                     <div class="chat-header" id="chat-header">Select a chat</div>
                     <div class="messages" id="messages"></div>
@@ -59,6 +89,20 @@
                 </div>
             </div>
         </main>
+    </div>
+
+    <!-- Broadcast modal -->
+    <div id="broadcast-modal" class="modal hidden">
+        <div class="modal-card">
+            <h2>Broadcast message</h2>
+            <p class="hint" id="broadcast-count"></p>
+            <textarea id="broadcast-msg" rows="4" placeholder="Message to send to all selected chats..."></textarea>
+            <div class="modal-actions">
+                <button id="btn-broadcast-cancel" class="btn-ghost">Cancel</button>
+                <button id="btn-broadcast-send" class="btn-primary">Send</button>
+            </div>
+            <div id="broadcast-result" class="status-text"></div>
+        </div>
     </div>
 
     <div id="toast" class="toast hidden"></div>
