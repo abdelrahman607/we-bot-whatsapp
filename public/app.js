@@ -17,7 +17,8 @@ function toast(msg, isErr = false) {
     setTimeout(() => t.classList.add('hidden'), 3500);
 }
 
-const API = window.WA_API_BASE || '';
+// API base: localStorage override > config.js > same origin
+const API = localStorage.getItem('wa_api_base') || window.WA_API_BASE || '';
 const TOKEN_KEY = 'wa_token';
 
 function getToken() {
