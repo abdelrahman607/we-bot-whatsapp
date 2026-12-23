@@ -1,29 +1,27 @@
 const state = {
     user: null,
+    role: 'user',
+    adminMode: false,
+    allUsers: [],
     sessions: [],
     selectedSession: null,
     selectedChat: null,
     selectedChats: new Set(),
     chats: [],
+    campaigns: [],
     timers: {},
 };
 
 const $ = (id) => document.getElementById(id);
-
-function toast(msg, isErr = false) {
-    const t = $('toast');
-    t.textContent = msg;
-    t.className = 'toast' + (isErr ? ' err' : '');
-    setTimeout(() => t.classList.add('hidden'), 3500);
-}
-
-// API base: localStorage override > config.js > same origin
 const API = localStorage.getItem('wa_api_base') || window.WA_API_BASE || '';
 const TOKEN_KEY = 'wa_token';
 
 function getToken() {
     return localStorage.getItem(TOKEN_KEY) || '';
 }
+
+// admin mode swaps /api -> /api/admin (same subpaths)
+const sessBase = () => (state.adminMode ? '/api/admin' : '/api');
 
 async function api(path, opts = {}) {
     const headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) };
@@ -44,6 +42,13 @@ async function api(path, opts = {}) {
     return data;
 }
 
+function toast(msg, isErr = false) {
+    const t = $('toast');
+    t.textContent = msg;
+    t.className = 'toast' + (isErr ? ' err' : '');
+    setTimeout(() => t.classList.add('hidden'), 3500);
+}
+
 /* ---------- Auth ---------- */
 function showAuth() {
     stopTimers();
@@ -54,6 +59,7 @@ function showAuth() {
 function showApp() {
     $('auth-view').classList.add('hidden');
     $('app-view').classList.remove('hidden');
+    $('btn-admin').classList.toggle('hidden', state.role !== 'admin');
     refreshSessions();
 }
 
@@ -68,6 +74,17 @@ function switchTab(which) {
 $('tab-login').addEventListener('click', () => switchTab('login'));
 $('tab-register').addEventListener('click', () => switchTab('register'));
 
+async function promptFirstNumber() {
+    const name = prompt('Name your first WhatsApp number (e.g. main):');
+    if (!name) return;
+    try {
+        const s = await api('/api/sessions', { method: 'POST', body: JSON.stringify({ name }) });
+        state.selectedSession = s.id;
+        refreshSessions();
+        showSessionScreen();
+    } catch {}
+}
+
 $('login-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     $('auth-error').textContent = '';
@@ -80,6 +97,7 @@ $('login-form').addEventListener('submit', async (e) => {
             }),
         });
         state.user = data.user;
+        state.role = data.user.role;
         if (data.token) localStorage.setItem(TOKEN_KEY, data.token);
         showApp();
     } catch (err) {
@@ -99,8 +117,10 @@ $('register-form').addEventListener('submit', async (e) => {
             }),
         });
         state.user = data.user;
+        state.role = data.user.role;
         if (data.token) localStorage.setItem(TOKEN_KEY, data.token);
         showApp();
+        setTimeout(promptFirstNumber, 400); // link first number right after signup
     } catch (err) {
         $('auth-error').textContent = err.message;
     }
@@ -110,6 +130,7 @@ $('btn-logout').addEventListener('click', async () => {
     await api('/api/logout', { method: 'POST' });
     localStorage.removeItem(TOKEN_KEY);
     state.user = null;
+    state.adminMode = false;
     showAuth();
 });
 
@@ -118,10 +139,29 @@ $('btn-copy-key').addEventListener('click', () => {
     toast('API key copied');
 });
 
+/* ---------- Admin mode ---------- */
+$('btn-admin').addEventListener('click', () => {
+    state.adminMode = !state.adminMode;
+    $('btn-admin').classList.toggle('active', state.adminMode);
+    $('btn-admin').textContent = state.adminMode ? 'My numbers' : 'All employees';
+    state.selectedSession = null;
+    state.selectedChat = null;
+    state.selectedChats.clear();
+    refreshSessions();
+});
+
+function ownerName(userId) {
+    const u = state.allUsers.find((x) => x.id === userId);
+    return u ? u.username : `user${userId}`;
+}
+
 /* ---------- Sessions ---------- */
 async function refreshSessions() {
     try {
-        state.sessions = await api('/api/sessions');
+        state.sessions = await api(`${sessBase()}/sessions`);
+        if (state.adminMode) {
+            state.allUsers = await api('/api/admin/users');
+        }
         renderSessions();
         pollSessionScreens();
         if (state.selectedSession) {
@@ -134,31 +174,39 @@ async function refreshSessions() {
 function renderSessions() {
     const list = $('sessions-list');
     list.innerHTML = '';
+    $('btn-add').classList.toggle('hidden', state.adminMode);
     for (const s of state.sessions) {
         const div = document.createElement('div');
         div.className = 'session-item' + (s.id === state.selectedSession ? ' active' : '');
+        const owner = state.adminMode ? `<div class="phone">@${escapeHtml(ownerName(s.userId))}</div>` : '';
         div.innerHTML = `
             <div class="name">
                 <span>${escapeHtml(s.name)}</span>
                 <span class="badge ${s.status}">${s.status}</span>
             </div>
+            ${owner}
             <div class="phone">${s.phone ? '+' + s.phone : 'not linked'}</div>
             <span class="del" title="Remove">✕ remove</span>
         `;
-        div.querySelector('.del').addEventListener('click', async (e) => {
-            e.stopPropagation();
-            if (!confirm(`Remove "${s.name}"? This deletes its login session.`)) return;
-            try {
-                await api(`/api/sessions/${s.id}`, { method: 'DELETE' });
-                if (state.selectedSession === s.id) {
-                    state.selectedSession = null;
-                    state.selectedChat = null;
+        const del = div.querySelector('.del');
+        if (state.adminMode) {
+            del.style.display = 'none';
+        } else {
+            del.addEventListener('click', async (e) => {
+                e.stopPropagation();
+                if (!confirm(`Remove "${s.name}"? This deletes its login session.`)) return;
+                try {
+                    await api(`${sessBase()}/sessions/${s.id}`, { method: 'DELETE' });
+                    if (state.selectedSession === s.id) {
+                        state.selectedSession = null;
+                        state.selectedChat = null;
+                    }
+                    refreshSessions();
+                } catch (err) {
+                    toast(err.message, true);
                 }
-                refreshSessions();
-            } catch (err) {
-                toast(err.message, true);
-            }
-        });
+            });
+        }
         div.addEventListener('click', () => selectSession(s.id));
         list.appendChild(div);
     }
@@ -181,6 +229,7 @@ function selectSession(id) {
 }
 
 $('btn-add').addEventListener('click', async () => {
+    if (state.adminMode) return;
     const name = prompt('Name this number (e.g. main, store1):');
     if (!name) return;
     try {
@@ -218,7 +267,7 @@ async function pollSessionScreens() {
 
     if (s.status === 'qr') {
         try {
-            const data = await api(`/api/sessions/${s.id}/qr`);
+            const data = await api(`${sessBase()}/sessions/${s.id}/qr`);
             if (data.qr) {
                 $('qr-img').src = data.qr;
                 $('qr-box').classList.remove('hidden');
@@ -258,7 +307,7 @@ function stopTimers() {
 async function refreshChats() {
     if (!state.selectedSession) return;
     try {
-        state.chats = await api(`/api/sessions/${state.selectedSession}/chats`);
+        state.chats = await api(`${sessBase()}/sessions/${state.selectedSession}/chats`);
         renderChats();
     } catch {}
 }
@@ -317,7 +366,7 @@ async function refreshMessages() {
     if (!state.selectedSession || !state.selectedChat) return;
     try {
         const msgs = await api(
-            `/api/sessions/${state.selectedSession}/messages?chat=${encodeURIComponent(state.selectedChat)}`
+            `${sessBase()}/sessions/${state.selectedSession}/messages?chat=${encodeURIComponent(state.selectedChat)}`
         );
         renderMessages(msgs);
     } catch {}
@@ -348,7 +397,7 @@ $('send-form').addEventListener('submit', async (e) => {
     const message = input.value.trim();
     if (!message || !state.selectedSession || !state.selectedChat) return;
     try {
-        await api(`/api/sessions/${state.selectedSession}/send`, {
+        await api(`${sessBase()}/sessions/${state.selectedSession}/send`, {
             method: 'POST',
             body: JSON.stringify({ to: state.selectedChat, message }),
         });
@@ -380,7 +429,7 @@ $('btn-broadcast-send').addEventListener('click', async () => {
     btn.disabled = true;
     $('broadcast-result').textContent = 'Sending...';
     try {
-        const data = await api(`/api/sessions/${state.selectedSession}/broadcast`, {
+        const data = await api(`${sessBase()}/sessions/${state.selectedSession}/broadcast`, {
             method: 'POST',
             body: JSON.stringify({ targets, message }),
         });
@@ -398,6 +447,112 @@ $('btn-broadcast-send').addEventListener('click', async () => {
         btn.disabled = false;
     }
 });
+
+/* ---------- Campaigns (drip broadcast) ---------- */
+$('btn-campaigns').addEventListener('click', openCampaigns);
+
+async function openCampaigns() {
+    $('campaign-modal').classList.remove('hidden');
+    await loadCampaigns();
+    // populate session select with ready sessions
+    const sel = $('camp-session');
+    sel.innerHTML = '';
+    for (const s of state.sessions.filter((x) => x.status === 'ready')) {
+        const opt = document.createElement('option');
+        opt.value = s.id;
+        opt.textContent = s.name;
+        sel.appendChild(opt);
+    }
+    if (!sel.options.length) {
+        sel.innerHTML = '<option value="">(no ready numbers)</option>';
+    }
+}
+
+$('btn-campaign-cancel').addEventListener('click', () => $('campaign-modal').classList.add('hidden'));
+
+$('btn-camp-use-chats').addEventListener('click', () => {
+    $('camp-targets').value = [...state.selectedChats].join('\n');
+    toast(`${state.selectedChats.size} chats loaded`);
+});
+
+$('btn-campaign-create').addEventListener('click', async () => {
+    const session = $('camp-session').value;
+    const message = $('camp-message').value.trim();
+    const intervalSec = parseInt($('camp-interval').value) || 90;
+    const targets = $('camp-targets').value
+        .split(/[\n,;]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+    if (!session || !message || !targets.length) {
+        return toast('session, targets and message required', true);
+    }
+    try {
+        await api('/api/campaigns', {
+            method: 'POST',
+            body: JSON.stringify({ session, targets, message, intervalSec }),
+        });
+        toast('Campaign started');
+        $('camp-targets').value = '';
+        $('camp-message').value = '';
+        await loadCampaigns();
+    } catch (err) {
+        toast(err.message, true);
+    }
+});
+
+async function loadCampaigns() {
+    try {
+        const url = state.adminMode ? '/api/admin/campaigns' : '/api/campaigns';
+        state.campaigns = await api(url);
+        renderCampaigns();
+    } catch {}
+}
+
+function renderCampaigns() {
+    const box = $('campaign-list');
+    box.innerHTML = '';
+    if (!state.campaigns.length) {
+        box.innerHTML = '<p class="hint">No campaigns yet</p>';
+        return;
+    }
+    for (const c of state.campaigns) {
+        const pct = c.total ? Math.round(((c.sent + c.failed) / c.total) * 100) : 0;
+        const div = document.createElement('div');
+        div.className = 'campaign-item';
+        const owner = state.adminMode && c.userId !== state.user?.id ? ` @${ownerName(c.userId)}` : '';
+        div.innerHTML = `
+            <div class="camp-head">
+                <b>#${c.id}</b> ${escapeHtml(c.sessionId)}${owner}
+                <span class="badge ${c.status === 'running' ? 'ready' : c.status === 'paused' ? 'qr' : 'disconnected'}">${c.status}</span>
+            </div>
+            <div class="camp-msg">${escapeHtml(c.message.slice(0, 80))}${c.message.length > 80 ? '…' : ''}</div>
+            <div class="camp-bar"><div class="camp-fill" style="width:${pct}%"></div></div>
+            <div class="camp-meta">${c.sent} sent · ${c.failed} failed · ${c.total - c.sent - c.failed} left · every ${c.intervalSec}s</div>
+            <div class="camp-actions">
+                ${c.status === 'running' ? `<button data-act="pause">Pause</button>` : ''}
+                ${c.status === 'paused' ? `<button data-act="resume">Resume</button>` : ''}
+                <button data-act="delete" class="del">Delete</button>
+            </div>
+        `;
+        div.querySelectorAll('button').forEach((b) => {
+            b.addEventListener('click', () => campaignAction(c.id, b.dataset.act));
+        });
+        box.appendChild(div);
+    }
+}
+
+async function campaignAction(id, action) {
+    try {
+        if (action === 'delete') {
+            await api(`/api/campaigns/${id}`, { method: 'DELETE' });
+        } else {
+            await api(`/api/campaigns/${id}/${action}`, { method: 'POST' });
+        }
+        await loadCampaigns();
+    } catch (err) {
+        toast(err.message, true);
+    }
+}
 
 /* ---------- wa.me QR ---------- */
 $('btn-qr').addEventListener('click', () => {
@@ -444,6 +599,7 @@ function fmtTime(ts) {
     try {
         const data = await api('/api/me');
         state.user = data.user;
+        state.role = data.user.role;
         $('user-name').textContent = data.user.username;
         $('api-key').textContent = data.user.apiKey;
         showApp();

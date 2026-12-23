@@ -5,6 +5,7 @@ const crypto = require('crypto');
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, '..', 'data');
 const USERS_FILE = path.join(DATA_DIR, 'users.json');
 const SESSIONS_FILE = path.join(DATA_DIR, 'sessions.json');
+const CAMPAIGNS_FILE = path.join(DATA_DIR, 'campaigns.json');
 
 function loadJSON(file, fallback) {
     try {
@@ -23,9 +24,11 @@ function saveJSON(file, data) {
 
 let users = loadJSON(USERS_FILE, []);
 let sessionMeta = loadJSON(SESSIONS_FILE, []);
+let campaigns = loadJSON(CAMPAIGNS_FILE, []);
 
 const saveUsers = () => saveJSON(USERS_FILE, users);
 const saveSessionMeta = () => saveJSON(SESSIONS_FILE, sessionMeta);
+const saveCampaigns = () => saveJSON(CAMPAIGNS_FILE, campaigns);
 
 function slug(s) {
     return String(s)
@@ -39,7 +42,7 @@ function hashPassword(password, salt) {
     return crypto.scryptSync(password, salt, 64).toString('hex');
 }
 
-function createUser(username, password) {
+function createUser(username, password, role = 'user') {
     const salt = crypto.randomBytes(16).toString('hex');
     const user = {
         id: users.length ? Math.max(...users.map((u) => u.id)) + 1 : 1,
@@ -47,11 +50,20 @@ function createUser(username, password) {
         salt,
         passHash: hashPassword(password, salt),
         apiKey: crypto.randomBytes(24).toString('hex'),
+        role,
         createdAt: Date.now(),
     };
     users.push(user);
     saveUsers();
     return user;
+}
+
+function userCount() {
+    return users.length;
+}
+
+function allUsersPublic() {
+    return users.map(publicUser);
 }
 
 function findUserByUsername(username) {
@@ -77,7 +89,7 @@ function verifyPassword(user, password) {
 }
 
 function publicUser(u) {
-    return { id: u.id, username: u.username, apiKey: u.apiKey, createdAt: u.createdAt };
+    return { id: u.id, username: u.username, apiKey: u.apiKey, role: u.role || 'user', createdAt: u.createdAt };
 }
 
 function addSessionMeta(userId, name) {
@@ -102,6 +114,46 @@ function allSessionMeta() {
     return sessionMeta;
 }
 
+// ---------- Campaigns (drip broadcast) ----------
+let campaignSeq = campaigns.length ? Math.max(...campaigns.map((c) => c.id)) + 1 : 1;
+
+function createCampaign(data) {
+    const c = {
+        id: campaignSeq++,
+        status: 'running', // running | paused | done
+        cursor: 0,
+        sent: 0,
+        failed: 0,
+        nextRunAt: Date.now(),
+        createdAt: Date.now(),
+        ...data,
+    };
+    campaigns.push(c);
+    saveCampaigns();
+    return c;
+}
+
+function updateCampaign(c) {
+    saveCampaigns();
+}
+
+function getCampaign(id) {
+    return campaigns.find((c) => c.id === Number(id));
+}
+
+function removeCampaign(id) {
+    campaigns = campaigns.filter((c) => c.id !== Number(id));
+    saveCampaigns();
+}
+
+function allCampaigns() {
+    return campaigns;
+}
+
+function campaignsForUser(userId) {
+    return campaigns.filter((c) => c.userId === userId);
+}
+
 module.exports = {
     slug,
     createUser,
@@ -114,4 +166,12 @@ module.exports = {
     removeSessionMeta,
     metaForUser,
     allSessionMeta,
+    userCount,
+    allUsersPublic,
+    createCampaign,
+    updateCampaign,
+    getCampaign,
+    removeCampaign,
+    allCampaigns,
+    campaignsForUser,
 };

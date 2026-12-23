@@ -116,6 +116,10 @@ class SessionManager {
             .map((s) => ({ ...s.info }));
     }
 
+    listAll() {
+        return [...this.sessions.values()].map((s) => ({ ...s.info }));
+    }
+
     async remove(userId, id) {
         const s = this.sessions.get(id);
         if (!s || s.info.userId !== userId) return false;
@@ -128,13 +132,21 @@ class SessionManager {
         return true;
     }
 
+    // userId === null means admin access (any session)
     requireReady(userId, id) {
         const s = this.sessions.get(id);
-        if (!s || s.info.userId !== userId) throw new Error(`session "${id}" not found`);
+        if (!s || (userId !== null && s.info.userId !== userId)) {
+            throw new Error(`session "${id}" not found`);
+        }
         if (s.info.status !== 'ready') {
             throw new Error(`session "${id}" is not ready (status: ${s.info.status})`);
         }
         return s.client;
+    }
+
+    isReady(id) {
+        const s = this.sessions.get(id);
+        return !!s && s.info.status === 'ready';
     }
 
     static toChatId(to) {

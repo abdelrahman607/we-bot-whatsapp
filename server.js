@@ -6,6 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const { SessionManager } = require('./src/sessions');
 const store = require('./src/store');
+const campaigns = require('./src/campaigns');
 const QRCode = require('qrcode');
 
 const app = express();
@@ -17,6 +18,7 @@ app.use(express.static(path.join(__dirname, 'public')));
 
 const manager = new SessionManager();
 manager.restoreAll(); // re-connect sessions saved before restart
+campaigns.init(manager);
 
 const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || '*')
     .split(',')
@@ -104,7 +106,11 @@ app.post('/api/register', (req, res) => {
     if (store.findUserByUsername(username)) {
         return res.status(409).json({ error: 'username already taken' });
     }
-    const user = store.createUser(username, password);
+    // first user, ADMIN_USERNAMES env list, or first admin if none exists yet
+    const admins = (process.env.ADMIN_USERNAMES || '').split(',').map((s) => s.trim());
+    const hasAdmin = store.allUsersPublic().some((u) => u.role === 'admin');
+    const role = !hasAdmin || admins.includes(username) ? 'admin' : 'user';
+    const user = store.createUser(username, password, role);
     setUserCookie(res, user.id);
     res.json({ ok: true, user: store.publicUser(user), token: makeUserCookie(user.id) });
 });
@@ -142,6 +148,11 @@ app.use('/api', (req, res, next) => {
 app.get('/api/me', (req, res) => {
     res.json({ user: store.publicUser(req.user) });
 });
+
+function requireAdmin(req, res, next) {
+    if (req.user.role !== 'admin') return res.status(403).json({ error: 'admin only' });
+    next();
+}
 
 // wa.me "Click to Chat" QR generator
 app.get('/api/wa-qr', async (req, res) => {
@@ -281,6 +292,144 @@ app.post('/api/sessions/:id/broadcast', async (req, res) => {
     } catch (err) {
         res.status(400).json({ error: err.message });
     }
+});
+
+// ---------- Campaigns (drip broadcast) ----------
+app.post('/api/campaigns', (req, res) => {
+    try {
+        const { session, targets, message, intervalSec } = req.body || {};
+        if (!session || !Array.isArray(targets) || !targets.length || !message) {
+            return res.status(400).json({ error: 'session, targets[] and message are required' });
+        }
+        if (targets.length > 5000) {
+            return res.status(400).json({ error: 'max 5000 targets per campaign' });
+        }
+        const sessionId = resolveSessionId(req.user, session);
+        if (!manager.get(sessionId)) {
+            return res.status(404).json({ error: 'session not found' });
+        }
+        const intervalMs = Math.min(Math.max(Number(intervalSec) || 90, 10), 3600) * 1000;
+        const c = store.createCampaign({
+            userId: req.user.id,
+            sessionId,
+            targets: targets.map(String),
+            message: String(message),
+            intervalMs,
+        });
+        res.json({ ok: true, campaign: c });
+    } catch (err) {
+        res.status(400).json({ error: err.message });
+    }
+});
+
+app.get('/api/campaigns', (req, res) => {
+    res.json(store.campaignsForUser(req.user.id).map(publicCampaign));
+});
+
+app.post('/api/campaigns/:id/:action', (req, res) => {
+    const action = req.params.action;
+    if (!['pause', 'resume'].includes(action)) return res.status(404).json({ error: 'not found' });
+    const c = store.getCampaign(req.params.id);
+    if (!c || c.userId !== req.user.id) return res.status(404).json({ error: 'not found' });
+    if (action === 'pause' && c.status === 'running') c.status = 'paused';
+    if (action === 'resume' && c.status === 'paused') {
+        c.status = 'running';
+        c.nextRunAt = Date.now();
+    }
+    store.updateCampaign(c);
+    res.json({ ok: true, campaign: publicCampaign(c) });
+});
+
+app.delete('/api/campaigns/:id', (req, res) => {
+    const c = store.getCampaign(req.params.id);
+    if (!c || (c.userId !== req.user.id && req.user.role !== 'admin')) {
+        return res.status(404).json({ error: 'not found' });
+    }
+    store.removeCampaign(c.id);
+    res.json({ ok: true });
+});
+
+function publicCampaign(c) {
+    return {
+        id: c.id,
+        userId: c.userId,
+        sessionId: c.sessionId,
+        message: c.message,
+        total: c.targets.length,
+        sent: c.sent,
+        failed: c.failed,
+        status: c.status,
+        intervalSec: Math.round(c.intervalMs / 1000),
+        createdAt: c.createdAt,
+    };
+}
+
+// ---------- Admin: see/manage all employees ----------
+app.get('/api/admin/users', requireAdmin, (req, res) => {
+    const sessions = manager.listAll();
+    res.json(
+        store.allUsersPublic().map((u) => ({
+            ...u,
+            sessions: sessions
+                .filter((s) => s.userId === u.id)
+                .map(({ id, name, status, phone }) => ({ id, name, status, phone })),
+        }))
+    );
+});
+
+app.get('/api/admin/sessions', requireAdmin, (req, res) => {
+    res.json(manager.listAll());
+});
+
+app.get('/api/admin/sessions/:id/qr', requireAdmin, (req, res) => {
+    const s = manager.get(req.params.id);
+    if (!s) return res.status(404).json({ error: 'not found' });
+    res.json({ status: s.info.status, qr: s.info.qr, pairingCode: s.info.pairingCode });
+});
+
+app.get('/api/admin/sessions/:id/chats', requireAdmin, async (req, res) => {
+    try {
+        res.json(await manager.chats(null, req.params.id));
+    } catch (err) {
+        res.status(400).json({ error: err.message });
+    }
+});
+
+app.get('/api/admin/sessions/:id/messages', requireAdmin, async (req, res) => {
+    try {
+        const limit = Math.min(parseInt(req.query.limit) || 80, 200);
+        res.json(await manager.messages(null, req.params.id, req.query.chat, limit));
+    } catch (err) {
+        res.status(400).json({ error: err.message });
+    }
+});
+
+app.post('/api/admin/sessions/:id/send', requireAdmin, async (req, res) => {
+    try {
+        const { to, message } = req.body || {};
+        if (!to || !message) return res.status(400).json({ error: 'to and message are required' });
+        const result = await manager.sendToChat(null, req.params.id, to, message);
+        res.json({ ok: true, id: result?.id?._serialized });
+    } catch (err) {
+        res.status(400).json({ error: err.message });
+    }
+});
+
+app.post('/api/admin/sessions/:id/broadcast', requireAdmin, async (req, res) => {
+    try {
+        const { targets, message } = req.body || {};
+        if (!Array.isArray(targets) || !targets.length || !message) {
+            return res.status(400).json({ error: 'targets[] and message are required' });
+        }
+        const results = await manager.broadcast(null, req.params.id, targets, message);
+        res.json({ ok: true, results });
+    } catch (err) {
+        res.status(400).json({ error: err.message });
+    }
+});
+
+app.get('/api/admin/campaigns', requireAdmin, (req, res) => {
+    res.json(store.allCampaigns().map(publicCampaign));
 });
 
 app.get('/healthz', (req, res) => res.json({ ok: true }));

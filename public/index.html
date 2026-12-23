@@ -41,6 +41,10 @@
             </div>
             <div id="sessions-list" class="sessions-list"></div>
             <div class="sidebar-footer">
+                <div class="footer-btns">
+                    <button id="btn-campaigns" class="btn-campaigns">📣 Campaigns</button>
+                    <button id="btn-admin" class="btn-admin hidden">All employees</button>
+                </div>
                 <div class="user-info">
                     <span id="user-name"></span>
                     <button id="btn-logout" title="Logout">⏻</button>
@@ -92,6 +96,39 @@
                 </div>
             </div>
         </main>
+    </div>
+
+    <!-- Campaign modal -->
+    <div id="campaign-modal" class="modal hidden">
+        <div class="modal-card wide">
+            <h2>Drip Campaign</h2>
+            <p class="hint">Sends one message every X seconds until all targets done.</p>
+            <div class="camp-form">
+                <div class="camp-row">
+                    <label>Number</label>
+                    <select id="camp-session"></select>
+                </div>
+                <div class="camp-row">
+                    <label>Targets (one per line — phones or chat IDs)</label>
+                    <textarea id="camp-targets" rows="4" placeholder="201001234567&#10;201009998877"></textarea>
+                    <button id="btn-camp-use-chats" class="btn-ghost btn-small">Use selected chats</button>
+                </div>
+                <div class="camp-row">
+                    <label>Message</label>
+                    <textarea id="camp-message" rows="3" placeholder="Message..."></textarea>
+                </div>
+                <div class="camp-row">
+                    <label>Interval (seconds)</label>
+                    <input type="number" id="camp-interval" value="90" min="10" max="3600" />
+                </div>
+                <button id="btn-campaign-create" class="btn-primary btn-block">Start campaign</button>
+            </div>
+            <h3 class="camp-title">Campaigns</h3>
+            <div id="campaign-list" class="campaign-list"></div>
+            <div class="modal-actions">
+                <button id="btn-campaign-cancel" class="btn-ghost">Close</button>
+            </div>
+        </div>
     </div>
 
     <!-- wa.me QR modal -->

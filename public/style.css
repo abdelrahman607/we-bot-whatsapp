@@ -157,6 +157,146 @@ body {
     gap: 10px;
 }
 
+.footer-btns {
+    display: flex;
+    gap: 8px;
+}
+
+.btn-campaigns {
+    flex: 1;
+    background: #202c33;
+    border: 1px solid #2a3942;
+    color: #f0b429;
+    padding: 8px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-weight: 600;
+    font-size: 13px;
+}
+
+.btn-campaigns:hover { border-color: #f0b429; }
+
+.btn-admin {
+    flex: 1;
+    background: #202c33;
+    border: 1px solid #2a3942;
+    color: #53bdeb;
+    padding: 8px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-weight: 600;
+    font-size: 13px;
+}
+
+.btn-admin:hover, .btn-admin.active { border-color: #53bdeb; color: #53bdeb; }
+
+.modal-card.wide {
+    width: 560px;
+    max-height: 85vh;
+    overflow-y: auto;
+}
+
+.camp-form {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.camp-row label {
+    font-size: 12px;
+    color: #8696a0;
+    display: block;
+    margin-bottom: 4px;
+}
+
+.camp-row select,
+.camp-row input {
+    width: 100%;
+    padding: 10px;
+    border-radius: 8px;
+    border: 1px solid #2a3942;
+    background: #202c33;
+    color: #e9edef;
+    font-size: 14px;
+}
+
+.btn-small {
+    padding: 6px 10px;
+    font-size: 12px;
+    align-self: flex-start;
+}
+
+.camp-title {
+    margin-top: 18px;
+    font-size: 15px;
+}
+
+.campaign-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-top: 10px;
+}
+
+.campaign-item {
+    background: #202c33;
+    border-radius: 8px;
+    padding: 12px;
+    font-size: 13px;
+}
+
+.camp-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 6px;
+}
+
+.camp-msg {
+    color: #8696a0;
+    margin-bottom: 8px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.camp-bar {
+    height: 6px;
+    background: #111b21;
+    border-radius: 3px;
+    overflow: hidden;
+    margin-bottom: 6px;
+}
+
+.camp-fill {
+    height: 100%;
+    background: #00a884;
+    transition: width 0.4s;
+}
+
+.camp-meta {
+    color: #8696a0;
+    font-size: 12px;
+    margin-bottom: 8px;
+}
+
+.camp-actions {
+    display: flex;
+    gap: 8px;
+}
+
+.camp-actions button {
+    background: #111b21;
+    border: 1px solid #2a3942;
+    color: #e9edef;
+    padding: 5px 12px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 12px;
+}
+
+.camp-actions button.del { color: #ea0038; border-color: #ea003833; }
+
 .user-info {
     display: flex;
     justify-content: space-between;
