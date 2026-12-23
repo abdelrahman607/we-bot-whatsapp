@@ -17,6 +17,23 @@ app.use(express.static(path.join(__dirname, 'public')));
 const manager = new SessionManager();
 manager.restoreAll(); // re-connect sessions saved before restart
 
+const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || '*')
+    .split(',')
+    .map((o) => o.trim());
+
+// CORS for all /api routes (dashboard can be hosted on another domain)
+app.use('/api', (req, res, next) => {
+    const origin = req.get('Origin');
+    if (origin && (ALLOWED_ORIGINS.includes('*') || ALLOWED_ORIGINS.includes(origin))) {
+        res.set('Access-Control-Allow-Origin', origin);
+        res.set('Vary', 'Origin');
+    }
+    res.set('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-API-Key');
+    res.set('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
+    if (req.method === 'OPTIONS') return res.sendStatus(204);
+    next();
+});
+
 function safeEqual(a, b) {
     const ba = Buffer.from(String(a ?? ''));
     const bb = Buffer.from(String(b ?? ''));
@@ -58,8 +75,7 @@ function makeUserCookie(userId) {
     return `${userId}.${exp}.${sign(`${userId}.${exp}`)}`;
 }
 
-function readUserCookie(req) {
-    const raw = req.cookies?.[COOKIE_NAME];
+function readUserToken(raw) {
     if (!raw) return null;
     const [uid, exp, sig] = String(raw).split('.');
     if (!uid || !exp || !sig) return null;
@@ -69,6 +85,10 @@ function readUserCookie(req) {
     const b = Buffer.from(expected);
     if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
     return Number(uid);
+}
+
+function readUserCookie(req) {
+    return readUserToken(req.cookies?.[COOKIE_NAME]);
 }
 
 app.post('/api/register', (req, res) => {
@@ -85,7 +105,7 @@ app.post('/api/register', (req, res) => {
     }
     const user = store.createUser(username, password);
     setUserCookie(res, user.id);
-    res.json({ ok: true, user: store.publicUser(user) });
+    res.json({ ok: true, user: store.publicUser(user), token: makeUserCookie(user.id) });
 });
 
 app.post('/api/login', (req, res) => {
@@ -96,7 +116,7 @@ app.post('/api/login', (req, res) => {
         return res.status(401).json({ error: 'wrong username or password' });
     }
     setUserCookie(res, user.id);
-    res.json({ ok: true, user: store.publicUser(user) });
+    res.json({ ok: true, user: store.publicUser(user), token: makeUserCookie(user.id) });
 });
 
 app.post('/api/logout', (req, res) => {
@@ -108,7 +128,10 @@ app.use('/api', (req, res, next) => {
     if (['/login', '/register', '/logout'].includes(req.path) || req.path.startsWith('/v1')) {
         return next();
     }
-    const userId = readUserCookie(req);
+    // Bearer token first (for dashboard hosted on another domain), then cookie
+    const auth = req.get('Authorization') || '';
+    const bearer = auth.startsWith('Bearer ') ? auth.slice(7) : null;
+    const userId = (bearer && readUserToken(bearer)) || readUserCookie(req);
     const user = userId && store.findUserById(userId);
     if (!user) return res.status(401).json({ error: 'unauthorized' });
     req.user = user;
@@ -120,22 +143,6 @@ app.get('/api/me', (req, res) => {
 });
 
 // ---------- Website API (per-user API key) ----------
-const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || '*')
-    .split(',')
-    .map((o) => o.trim());
-
-app.use('/api/v1', (req, res, next) => {
-    const origin = req.get('Origin');
-    if (origin && (ALLOWED_ORIGINS.includes('*') || ALLOWED_ORIGINS.includes(origin))) {
-        res.set('Access-Control-Allow-Origin', origin);
-        res.set('Vary', 'Origin');
-    }
-    res.set('Access-Control-Allow-Headers', 'Content-Type, X-API-Key');
-    res.set('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-    if (req.method === 'OPTIONS') return res.sendStatus(204);
-    next();
-});
-
 app.use('/api/v1', (req, res, next) => {
     const key = req.get('X-API-Key') || req.query.key;
     const user = key && store.findUserByApiKey(key);

@@ -17,13 +17,24 @@ function toast(msg, isErr = false) {
     setTimeout(() => t.classList.add('hidden'), 3500);
 }
 
+const API = window.WA_API_BASE || '';
+const TOKEN_KEY = 'wa_token';
+
+function getToken() {
+    return localStorage.getItem(TOKEN_KEY) || '';
+}
+
 async function api(path, opts = {}) {
-    const res = await fetch(path, {
-        headers: { 'Content-Type': 'application/json' },
+    const headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) };
+    const token = getToken();
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+    const res = await fetch(API + path, {
+        headers,
         credentials: 'same-origin',
         ...opts,
     });
     if (res.status === 401 && !path.includes('/login') && !path.includes('/register')) {
+        localStorage.removeItem(TOKEN_KEY);
         showAuth();
         throw new Error('unauthorized');
     }
@@ -68,6 +79,7 @@ $('login-form').addEventListener('submit', async (e) => {
             }),
         });
         state.user = data.user;
+        if (data.token) localStorage.setItem(TOKEN_KEY, data.token);
         showApp();
     } catch (err) {
         $('auth-error').textContent = err.message;
@@ -86,6 +98,7 @@ $('register-form').addEventListener('submit', async (e) => {
             }),
         });
         state.user = data.user;
+        if (data.token) localStorage.setItem(TOKEN_KEY, data.token);
         showApp();
     } catch (err) {
         $('auth-error').textContent = err.message;
@@ -94,6 +107,7 @@ $('register-form').addEventListener('submit', async (e) => {
 
 $('btn-logout').addEventListener('click', async () => {
     await api('/api/logout', { method: 'POST' });
+    localStorage.removeItem(TOKEN_KEY);
     state.user = null;
     showAuth();
 });
